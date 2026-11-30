@@ -615,7 +615,7 @@ Available scripts:
   "dev": "next dev",          // Local development server
   "build": "next build",      // Production build (standalone output)
   "start": "next start",      // Start production server locally
-  "lint": "next lint",        // Run ESLint
+  "lint": "eslint src",       // Run ESLint
   "package": "node scripts/package.js"  // Package for Lambda Web Functions
 }
 ```
@@ -1044,6 +1044,12 @@ Invoke-RestMethod -Method PUT -Uri "$API_URL/inventory/prod-1" `
 
 **Goal:** Build the CRUD UI pages — inventory management (list + edit), order management (list + create + detail + status updates), a typed API client, and loading/error states.
 
+> **Current branch:** The backend includes Phase 3 Cognito authorization. Deploy the updated ApplicationStack to add the authenticated, paginated `GET /inventory` endpoint and CORS headers on API Gateway errors. Inventory listing uses a DynamoDB scan (suitable for this POC, not a large production catalog). Orders are scoped to the signed-in user, not a `customerId` query parameter. There are no delete endpoints or status-history endpoint, so neither deletion nor a historical timeline is offered.
+>
+> Configure `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_COGNITO_CLIENT_ID`, and optionally `NEXT_PUBLIC_REGION` in `frontend/.env.local` **before** building; Next.js embeds these public settings in the client bundle. The values come from the `ApiUrl` and `UserPoolClientId` CloudFormation outputs. Use a confirmed Cognito user (see Phase 3 CLI instructions) to sign in; this minimal sign-in supports password authentication and keeps tokens in memory, so a browser reload requires signing in again. Cognito challenges such as MFA are not supported. The frontend does not implement Phase 3 registration.
+>
+> Inventory creation is at `/inventory/new`; table edit links use `/inventory/edit/[productId]` so a product ID of `new` can also be edited. The legacy `/inventory/[productId]` edit route remains available for other IDs.
+
 #### Step F2.1 — Create the API client module
 
 **`frontend/src/lib/api-client.ts`** — A typed `fetch` wrapper for all backend calls:
@@ -1108,9 +1114,9 @@ export interface UpdateInventoryInput { productName: string; quantity: number; p
 #### Step F2.3 — Create inventory pages
 
 **`frontend/src/app/inventory/page.tsx`** — Inventory list:
-- Fetch all inventory items (via a new `GET /inventory` endpoint or client-side list)
+- Fetch inventory items from the paginated `GET /inventory` endpoint; load further pages on demand
 - Display in an MUI `Table` with columns: Product ID, Name, Quantity, Price, Actions
-- "Edit" button links to `/inventory/[productId]`
+- "Edit" button links to `/inventory/edit/[productId]`
 - "Add Product" button links to a create form
 - MUI `Skeleton` loading state while fetching
 
@@ -1123,7 +1129,7 @@ export interface UpdateInventoryInput { productName: string; quantity: number; p
 #### Step F2.4 — Create order pages
 
 **`frontend/src/app/orders/page.tsx`** — Order list:
-- Fetch orders using `GET /orders?customerId=X`
+- Fetch the signed-in user's orders using `GET /orders`
 - Display in an MUI `Table` with columns: Order ID, Product, Quantity, Total, Status, Date
 - Status shown as a colored MUI `Chip` (green for CONFIRMED, orange for PENDING, etc.)
 - Click a row to navigate to `/orders/[orderId]`
@@ -1173,6 +1179,8 @@ Update `frontend/src/components/layout/sidebar.tsx` to include the new navigatio
 Create `frontend/.env.local`:
 ```
 NEXT_PUBLIC_API_URL=https://<api-id>.execute-api.eu-west-1.amazonaws.com/dev
+NEXT_PUBLIC_COGNITO_CLIENT_ID=<user-pool-client-id>
+NEXT_PUBLIC_REGION=eu-west-1
 ```
 
 Replace `<api-id>` with the API Gateway URL from the ApplicationStack output.
@@ -1187,9 +1195,9 @@ pnpm dev
 Walk through the full CRUD cycle in the browser:
 1. Navigate to Inventory → add a product (Widget, qty 100, price 9.99)
 2. Navigate to Orders → New → select Widget, quantity 2 → Create
-3. Order list shows the new order as PENDING
-4. Click order → Update Status → CONFIRMED → verify status changes
-5. Try an invalid transition (e.g., CONFIRMED → PENDING) → expect error
+3. The created order opens with PENDING status; navigate to Orders to see it in the list
+4. Open the order → Update Status → CONFIRMED → verify status changes
+5. Verify the dialog only offers SHIPPED and CANCELLED after confirmation; a stale/invalid API transition displays the backend error
 
 #### Frontend Phase 2 — Verification checklist
 

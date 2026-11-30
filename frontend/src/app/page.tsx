@@ -29,7 +29,7 @@ const phases: (PhaseInfo & { icon: React.ReactNode })[] = [
     phase: 1,
     title: 'Project Setup & DynamoDB',
     description: 'CDK foundation, DynamoDB tables, shared code structure.',
-    status: 'current',
+    status: 'complete',
     features: ['CDK stacks', 'DynamoDB tables', 'GSIs', 'Shared code'],
     icon: <StorageIcon />,
   },
@@ -37,7 +37,7 @@ const phases: (PhaseInfo & { icon: React.ReactNode })[] = [
     phase: 2,
     title: 'API Gateway + Lambda CRUD',
     description: 'REST API with Lambda handlers for orders and inventory.',
-    status: 'upcoming',
+    status: 'current',
     features: ['REST API', 'Lambda handlers', 'Input validation', 'CORS'],
     icon: <ApiIcon />,
   },
@@ -159,9 +159,9 @@ export default function HomePage() {
               <Typography variant="overline" color="text.secondary">
                 Current Phase
               </Typography>
-              <Typography variant="h5">Phase 1</Typography>
+              <Typography variant="h5">Phase 2</Typography>
               <Typography variant="body2" color="text.secondary">
-                Project Setup & DynamoDB
+                API Gateway + Lambda CRUD
               </Typography>
             </CardContent>
           </Card>

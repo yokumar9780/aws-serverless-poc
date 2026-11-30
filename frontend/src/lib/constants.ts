@@ -19,7 +19,6 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { label: 'Home', href: '/', icon: 'Home', phase: 1 },
   { label: 'Health Check', href: '/health', icon: 'MonitorHeart', phase: 1 },
-  // Phase 2+
-  // { label: 'Orders', href: '/orders', icon: 'ShoppingCart', phase: 2 },
-  // { label: 'Inventory', href: '/inventory', icon: 'Inventory', phase: 2 },
+  { label: 'Orders', href: '/orders', icon: 'ShoppingCart', phase: 2 },
+  { label: 'Inventory', href: '/inventory', icon: 'Inventory', phase: 2 },
 ];

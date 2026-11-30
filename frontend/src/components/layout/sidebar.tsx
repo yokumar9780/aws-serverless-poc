@@ -14,13 +14,16 @@ import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import HomeIcon from '@mui/icons-material/Home';
 import MonitorHeartIcon from '@mui/icons-material/MonitorHeart';
+import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
+import InventoryIcon from '@mui/icons-material/Inventory';
+import { NAV_ITEMS } from '@/lib/constants';
 
 export const DRAWER_WIDTH = 240;
 
-const navItems = [
-  { label: 'Home', href: '/', icon: <HomeIcon /> },
-  { label: 'Health Check', href: '/health', icon: <MonitorHeartIcon /> },
-];
+const icons: Record<string, React.ReactNode> = {
+  Home: <HomeIcon />, MonitorHeart: <MonitorHeartIcon />,
+  ShoppingCart: <ShoppingCartIcon />, Inventory: <InventoryIcon />,
+};
 
 interface SidebarProps {
   mobileOpen: boolean;
@@ -39,12 +42,12 @@ export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
       </Toolbar>
       <Divider />
       <List>
-        {navItems.map((item) => (
+        {NAV_ITEMS.map((item) => (
           <ListItem key={item.href} disablePadding>
             <ListItemButton
               component={Link}
               href={item.href}
-              selected={pathname === item.href}
+              selected={pathname === item.href || (item.href !== '/' && pathname.startsWith(`${item.href}/`))}
               onClick={onClose}
               sx={{
                 '&.Mui-selected': {
@@ -60,7 +63,7 @@ export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
               }}
             >
               <ListItemIcon sx={{ minWidth: 40 }}>
-                {item.icon}
+                {icons[item.icon]}
               </ListItemIcon>
               <ListItemText primary={item.label} />
             </ListItemButton>
@@ -68,11 +71,6 @@ export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
         ))}
       </List>
       <Divider />
-      <Box sx={{ p: 2 }}>
-        <Typography variant="caption" color="text.secondary">
-          Phase 2+ features will appear here as they are implemented.
-        </Typography>
-      </Box>
     </Box>
   );
 

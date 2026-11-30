@@ -74,8 +74,8 @@ describe('ApplicationStack', () => {
 
   // ─── Lambda Functions ───
 
-  test('creates exactly 6 Lambda functions', () => {
-    template.resourceCountIs('AWS::Lambda::Function', 6);
+  test('creates exactly 7 Lambda functions', () => {
+    template.resourceCountIs('AWS::Lambda::Function', 7);
   });
 
   test.each([
@@ -83,6 +83,7 @@ describe('ApplicationStack', () => {
     'GetOrder',
     'ListOrders',
     'UpdateOrderStatus',
+    'ListInventory',
     'GetInventory',
     'UpdateInventory',
   ])('creates %s Lambda with Node.js 20 runtime', (fnName) => {
@@ -95,10 +96,10 @@ describe('ApplicationStack', () => {
   });
 
   test('Lambda functions have ORDER_TABLE_NAME and INVENTORY_TABLE_NAME env vars', () => {
-    // All six Lambdas receive both table names
+    // All Lambdas receive both table names
     const functions = template.findResources('AWS::Lambda::Function');
     const fnLogicalIds = Object.keys(functions);
-    expect(fnLogicalIds.length).toBe(6);
+    expect(fnLogicalIds.length).toBe(7);
 
     for (const logicalId of fnLogicalIds) {
       const envVars = functions[logicalId].Properties.Environment?.Variables;
@@ -163,8 +164,24 @@ describe('ApplicationStack', () => {
         AuthorizationType: 'COGNITO_USER_POOLS',
       },
     });
-    // GET /orders, GET /orders/{orderId}, GET /inventory/{productId} = 3
-    expect(Object.keys(methods).length).toBe(3);
+    // GET /orders, GET /orders/{orderId}, GET /inventory, GET /inventory/{productId}
+    expect(Object.keys(methods).length).toBe(4);
+  });
+
+  test('GET /inventory is authenticated', () => {
+    const resources = template.findResources('AWS::ApiGateway::Resource', {
+      Properties: { PathPart: 'inventory' },
+    });
+    const resourceId = Object.keys(resources)[0];
+    expect(resourceId).toBeDefined();
+    template.hasResourceProperties('AWS::ApiGateway::Method', {
+      ResourceId: { Ref: resourceId },
+      HttpMethod: 'GET',
+      AuthorizationType: 'COGNITO_USER_POOLS',
+      Integration: Match.objectLike({
+        Type: 'AWS_PROXY',
+      }),
+    });
   });
 
   test('PUT methods use Cognito authorizer', () => {
@@ -256,6 +273,15 @@ describe('ApplicationStack', () => {
     template.hasResourceProperties('AWS::ApiGateway::Method', {
       HttpMethod: 'OPTIONS',
       AuthorizationType: 'NONE',
+    });
+  });
+
+  test.each(['DEFAULT_4XX', 'DEFAULT_5XX'])('includes CORS on %s gateway responses', (responseType) => {
+    template.hasResourceProperties('AWS::ApiGateway::GatewayResponse', {
+      ResponseType: responseType,
+      ResponseParameters: Match.objectLike({
+        'gatewayresponse.header.Access-Control-Allow-Origin': "'*'",
+      }),
     });
   });
 

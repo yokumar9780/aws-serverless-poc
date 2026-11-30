@@ -134,6 +134,14 @@ export class ApplicationStack extends cdk.Stack {
     // Inventory Lambda handlers
     // ──────────────────────────────────────────────────────────────────────
 
+    const listInventoryFn = new NodejsFunction(this, 'ListInventoryFn', {
+      ...sharedNodejsFnProps,
+      entry: path.join(handlersDir, 'inventory', 'list.ts'),
+      handler: 'handler',
+      functionName: 'ListInventory',
+      description: 'GET /inventory — list inventory items',
+    });
+
     // GET /inventory/{productId} — simple GetItem by partition key.
     const getInventoryFn = new NodejsFunction(this, 'GetInventoryFn', {
       ...sharedNodejsFnProps,
@@ -179,6 +187,7 @@ export class ApplicationStack extends cdk.Stack {
     orderTable.grantReadWriteData(updateOrderStatusFn);
 
     // Inventory read vs read-write
+    inventoryTable.grantReadData(listInventoryFn);
     inventoryTable.grantReadData(getInventoryFn);
     inventoryTable.grantReadWriteData(updateInventoryFn);
 
@@ -215,6 +224,20 @@ export class ApplicationStack extends cdk.Stack {
         allowHeaders: ['Content-Type', 'Authorization'],
       },
     });
+
+    for (const [id, type] of [
+      ['Default4xx', apigateway.ResponseType.DEFAULT_4XX],
+      ['Default5xx', apigateway.ResponseType.DEFAULT_5XX],
+    ] as const) {
+      this.api.addGatewayResponse(id, {
+        type,
+        responseHeaders: {
+          'Access-Control-Allow-Origin': "'*'",
+          'Access-Control-Allow-Headers': "'Content-Type,Authorization'",
+          'Access-Control-Allow-Methods': "'GET,POST,PUT,OPTIONS'",
+        },
+      });
+    }
 
     // ──────────────────────────────────────────────────────────────────────
     // Cognito JWT Authorizer (Phase 3)
@@ -395,8 +418,11 @@ export class ApplicationStack extends cdk.Stack {
       requestModels: { 'application/json': updateOrderStatusModel },
     });
 
-    // /inventory — collection resource (no GET on collection; we only support per-product access)
+    // /inventory — paginated collection
     const inventoryResource = this.api.root.addResource('inventory');
+    inventoryResource.addMethod('GET', new apigateway.LambdaIntegration(listInventoryFn), {
+      ...authMethodOptions,
+    });
 
     // /inventory/{productId} — single-product resource
     const productIdResource = inventoryResource.addResource('{productId}');

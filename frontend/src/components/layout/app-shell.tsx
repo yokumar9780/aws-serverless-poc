@@ -16,7 +16,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
       <Navbar onMenuToggle={handleDrawerToggle} />
-      <Sidebar mobileOpen={mobileOpen} onClose={handleDrawerToggle} />
+      <Sidebar mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
 
       <Box
         component="main"

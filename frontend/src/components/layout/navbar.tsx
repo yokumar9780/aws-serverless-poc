@@ -9,12 +9,16 @@ import Box from '@mui/material/Box';
 import MenuIcon from '@mui/icons-material/Menu';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
 import { DRAWER_WIDTH } from './sidebar';
+import Button from '@mui/material/Button';
+import Link from 'next/link';
+import { useAuth } from '@/components/auth/auth-provider';
 
 interface NavbarProps {
   onMenuToggle: () => void;
 }
 
 export default function Navbar({ onMenuToggle }: NavbarProps) {
+  const { session, signOut } = useAuth();
   return (
     <AppBar
       position="fixed"
@@ -41,11 +45,14 @@ export default function Navbar({ onMenuToggle }: NavbarProps) {
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Chip
-            label="Phase 1"
+            label="Phase 2"
             size="small"
             color="secondary"
             variant="filled"
           />
+          {session
+            ? <Button color="inherit" onClick={signOut}>Sign out</Button>
+            : <Button color="inherit" component={Link} href="/login">Sign in</Button>}
           <Chip
             label="POC"
             size="small"
