@@ -10,6 +10,30 @@ Each phase is a self-contained set of instructions you can follow manually.
 - AWS CDK CLI (`pnpm add -g aws-cdk`)
 - CDK bootstrapped in your account (see Step 1.10)
 
+**Frontend prerequisites (Phase 1+ frontend):**
+- The `frontend/` directory contains a Next.js 15 application (App Router, TypeScript, MUI 6)
+- Run `cd frontend && pnpm install` to install frontend dependencies separately
+- The frontend deploys to AWS Lambda Web Functions (`aws lambda-web deploy`)
+- See `FRONTEND-PLAN.md` for the full frontend architecture and deployment details
+
+**Project structure:**
+```
+aws-serverless-poc/
+├── bin/                 # CDK app entry point
+├── lib/stacks/          # CDK stack definitions
+├── src/                 # Backend Lambda handlers and shared code
+├── test/                # Backend CDK and unit tests
+├── frontend/            # Next.js frontend application
+│   ├── src/app/         # App Router pages
+│   ├── src/components/  # React components (theme, layout, features)
+│   ├── src/lib/         # Utilities and constants
+│   ├── src/types/       # Shared TypeScript types
+│   ├── index.js         # Lambda Web Function entry point
+│   ├── scripts/         # Build and packaging scripts
+│   └── next.config.ts   # Next.js config (standalone output)
+└── FRONTEND-PLAN.md     # Frontend architecture and phase-by-phase plan
+```
+
 ---
 
 ## Phase 1 — Project Setup, CDK Foundation & DynamoDB
@@ -560,6 +584,237 @@ aws dynamodb list-tables --region eu-west-1
 - [ ] `aws dynamodb describe-table --table-name Inventory --region eu-west-1` — table exists
 - [ ] `aws dynamodb describe-table --table-name Payments --region eu-west-1` — table exists with 1 GSI
 
+### Frontend — Phase 1
+
+**Goal:** Initialize the Next.js frontend, set up MUI theming with SSR support, build the app shell layout (AppBar + Drawer), create a home page with the phase roadmap, add a health check page, and configure the Lambda Web Function entry point.
+
+#### Step F1.1 — Install frontend dependencies
+
+```bash
+cd frontend
+pnpm install
+```
+
+The `frontend/package.json` defines the following dependencies:
+
+| Package | Version | Purpose |
+|---|---|---|
+| `next` | 15.3.4 | Next.js framework (App Router) |
+| `react` / `react-dom` | 19.1.0 | React 19 |
+| `@mui/material` | 6.4.11 | MUI component library |
+| `@mui/icons-material` | 6.4.11 | MUI icon set |
+| `@emotion/react` | 11.14.0 | CSS-in-JS runtime for MUI |
+| `@emotion/styled` | 11.14.0 | Styled component API for MUI |
+| `@emotion/cache` | 11.14.0 | Emotion cache for SSR style injection |
+
+Dev dependencies include TypeScript 5.7, ESLint 9, and `eslint-config-next`.
+
+Available scripts:
+```jsonc
+{
+  "dev": "next dev",          // Local development server
+  "build": "next build",      // Production build (standalone output)
+  "start": "next start",      // Start production server locally
+  "lint": "next lint",        // Run ESLint
+  "package": "node scripts/package.js"  // Package for Lambda Web Functions
+}
+```
+
+#### Step F1.2 — Frontend file overview
+
+Here is every file created for Phase 1 and what it does:
+
+| File | Description |
+|---|---|
+| `frontend/package.json` | Project manifest with dependencies and scripts |
+| `frontend/next.config.ts` | Next.js config — sets `output: 'standalone'` for Lambda Web Functions |
+| `frontend/index.js` | Lambda Web Function entry point — reads `AWS_LAMBDA_HTTP_ENDPOINT` and starts the Next.js server |
+| `frontend/scripts/package.js` | Packaging script — copies entry point, static assets, and public files into `.next/standalone` |
+| `frontend/src/app/layout.tsx` | Root layout — wraps all pages with `ThemeRegistry` and `AppShell` |
+| `frontend/src/app/page.tsx` | Home page — displays project overview and phase roadmap cards |
+| `frontend/src/app/health/page.tsx` | Health check page — shows frontend status and backend API reachability |
+| `frontend/src/components/theme/theme.ts` | MUI theme customization — AWS-inspired palette, typography, component overrides |
+| `frontend/src/components/theme/ThemeRegistry.tsx` | Emotion SSR provider — creates a cache and wraps children with `ThemeProvider` + `CssBaseline` |
+| `frontend/src/components/layout/app-shell.tsx` | App shell — combines `Navbar` + `Sidebar` + main content area |
+| `frontend/src/components/layout/navbar.tsx` | AppBar — title, phase badge, mobile menu toggle |
+| `frontend/src/components/layout/sidebar.tsx` | Drawer — navigation links with active-state highlighting, responsive (temporary on mobile, permanent on desktop) |
+| `frontend/src/lib/constants.ts` | App constants — `API_URL`, `REGION`, `APP_NAME`, navigation items array |
+| `frontend/src/types/index.ts` | Shared TypeScript types — `HealthStatus`, `PhaseInfo` |
+
+#### Step F1.3 — MUI theme setup
+
+**`frontend/src/components/theme/theme.ts`** defines a custom MUI theme with:
+
+- **Palette:** AWS-inspired blue (`#1976d2`) as primary, AWS orange (`#ff9900`) as secondary, light grey background (`#f5f7fa`)
+- **Typography:** System font stack (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, Roboto, etc.), bold headings (h4–h6 at `fontWeight: 600`)
+- **Shape:** `borderRadius: 8` for rounded corners throughout
+- **Component overrides:** Cards get a subtle shadow (`0 1px 3px`), Buttons use `textTransform: 'none'` (no UPPERCASE)
+
+```ts
+const theme = createTheme({
+  palette: {
+    primary: { main: '#1976d2' },
+    secondary: { main: '#ff9900' },
+    background: { default: '#f5f7fa', paper: '#ffffff' },
+  },
+  // ... typography, shape, components
+});
+```
+
+#### Step F1.4 — ThemeRegistry (SSR compatibility)
+
+MUI uses Emotion for CSS-in-JS, which requires special handling in the Next.js App Router to avoid a flash of unstyled content (FOUC) during SSR.
+
+**`frontend/src/components/theme/ThemeRegistry.tsx`** solves this by:
+1. Creating an Emotion cache with `prepend: true` — this inserts MUI styles at the top of `<head>` so they load before any other styles
+2. Wrapping children with `CacheProvider` → `ThemeProvider` → `CssBaseline`
+3. Using `useState` for the cache instance so it persists across re-renders without re-creating
+
+```tsx
+function createEmotionCache() {
+  return createCache({ key: 'mui', prepend: true });
+}
+
+export default function ThemeRegistry({ children }: { children: React.ReactNode }) {
+  const [emotionCache] = React.useState(createEmotionCache);
+  return (
+    <CacheProvider value={emotionCache}>
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        {children}
+      </ThemeProvider>
+    </CacheProvider>
+  );
+}
+```
+
+#### Step F1.5 — App shell layout (AppBar + Drawer)
+
+The root layout (`frontend/src/app/layout.tsx`) wraps every page with `ThemeRegistry` and `AppShell`:
+
+```tsx
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <ThemeRegistry>
+          <AppShell>{children}</AppShell>
+        </ThemeRegistry>
+      </body>
+    </html>
+  );
+}
+```
+
+**`AppShell`** (`frontend/src/components/layout/app-shell.tsx`) provides the standard MUI dashboard layout:
+- Fixed `Navbar` (AppBar) at the top
+- `Sidebar` (Drawer) on the left — permanent on desktop (`md+`), temporary on mobile
+- Main content area offset by the Toolbar height and Drawer width
+
+**`Navbar`** (`frontend/src/components/layout/navbar.tsx`) shows:
+- Hamburger menu icon on mobile
+- Rocket icon + "Order Management System" title
+- "Phase 1" and "POC" chips on the right
+
+**`Sidebar`** (`frontend/src/components/layout/sidebar.tsx`) shows:
+- Home and Health Check navigation links with icons
+- Active-state highlighting using `usePathname()` from Next.js
+- Drawer width is `240px` (exported as `DRAWER_WIDTH` constant)
+- Placeholder text: "Phase 2+ features will appear here as they are implemented"
+
+#### Step F1.6 — Home page
+
+**`frontend/src/app/page.tsx`** is a Server Component that displays:
+- Project title and description
+- Quick stats cards: current phase, region (`eu-west-1`), tech stack (`Next.js + CDK`)
+- Phase roadmap: 11 cards (one per phase) with status chips (`current`, `upcoming`, `complete`), feature lists, and icons
+- Current phase gets a blue left border and full opacity; upcoming phases are slightly faded
+
+Each phase card is typed with `PhaseInfo` from `frontend/src/types/index.ts`.
+
+#### Step F1.7 — Health check page
+
+**`frontend/src/app/health/page.tsx`** is a Client Component (`'use client'`) that:
+1. Confirms the frontend is healthy (the page rendered = frontend is working)
+2. Attempts to fetch `${API_URL}/health` from the backend API with a 5-second timeout
+3. Displays two status cards: Frontend (always `healthy`) and Backend API (`healthy` or `unreachable`)
+4. Shows environment details in a table: Next.js runtime, API URL, region, Node environment, timestamp, check duration in ms
+5. Provides a "Refresh" button to re-run the health check
+
+In Phase 1, the backend API is not yet deployed, so the backend card will show `unreachable` — this is expected and the page says so.
+
+#### Step F1.8 — Lambda Web Function entry point
+
+**`frontend/index.js`** is the entry point for Lambda Web Functions deployment:
+
+```js
+const endpoint = process.env.AWS_LAMBDA_HTTP_ENDPOINT || 'localhost:3000';
+const [host, port] = endpoint.split(':');
+process.env.HOSTNAME = host;
+process.env.PORT = port;
+require('./.next/standalone/server.js');
+```
+
+Lambda Web Functions set `AWS_LAMBDA_HTTP_ENDPOINT` to the address the server should listen on. This script parses it and starts the Next.js standalone server on that address. For local development, it falls back to `localhost:3000`.
+
+**`frontend/next.config.ts`** sets `output: 'standalone'` — this tells Next.js to produce a self-contained server in `.next/standalone/` that includes only the dependencies needed at runtime.
+
+#### Step F1.9 — Packaging script
+
+**`frontend/scripts/package.js`** prepares the standalone build for Lambda Web Functions deployment:
+
+1. Verifies `.next/standalone` exists (errors if not — run `pnpm build` first)
+2. Copies `index.js` (Lambda entry point) into the standalone directory
+3. Copies `.next/static/` into `.next/standalone/.next/static/` (static assets)
+4. Copies `public/` into `.next/standalone/public/` (public assets like favicon)
+
+After running this script, the `.next/standalone/` directory is ready for deployment.
+
+#### Step F1.10 — Run the dev server
+
+```bash
+cd frontend
+pnpm dev
+# Open http://localhost:3000
+```
+
+Verify:
+- Home page loads with the phase roadmap
+- Sidebar navigation works (Home → Health Check → Home)
+- Health check page shows frontend as `healthy` and backend as `unreachable` (expected)
+- Mobile responsive: resize browser → sidebar collapses to hamburger menu
+
+#### Step F1.11 — Build and package for Lambda Web Functions
+
+```bash
+cd frontend
+pnpm build
+pnpm package
+
+# Deploy to Lambda Web Functions
+aws lambda-web deploy \
+  --name order-management-frontend \
+  --code .next/standalone \
+  --endpoint-name dev \
+  --region eu-west-1 \
+  --create
+```
+
+> The `aws lambda-web` CLI requires a recent AWS CLI v2 release. Run `aws lambda-web help` to verify availability.
+
+#### Frontend Phase 1 — Verification checklist
+
+- [ ] `cd frontend && pnpm install` — installs without errors
+- [ ] `pnpm dev` — dev server starts at `http://localhost:3000`
+- [ ] Home page shows 11 phase cards with Phase 1 marked as "current"
+- [ ] Health check page shows frontend status as "healthy"
+- [ ] Health check page shows backend API as "unreachable" (expected — no API yet)
+- [ ] Sidebar navigation highlights the active page
+- [ ] Mobile layout: sidebar collapses, hamburger menu opens temporary drawer
+- [ ] `pnpm build` — produces `.next/standalone/` directory
+- [ ] `pnpm package` — copies entry point, static and public assets into standalone
+- [ ] `pnpm lint` — no lint errors
+
 ---
 
 ## Phase 2 — API Gateway + Lambda + DynamoDB (Sync CRUD)
@@ -785,6 +1040,170 @@ Invoke-RestMethod -Method PUT -Uri "$API_URL/inventory/prod-1" `
 
 > **Tip:** Postman works well on Windows and avoids all PowerShell quoting issues. Import the API URL and test endpoints with a GUI.
 
+### Frontend — Phase 2
+
+**Goal:** Build the CRUD UI pages — inventory management (list + edit), order management (list + create + detail + status updates), a typed API client, and loading/error states.
+
+#### Step F2.1 — Create the API client module
+
+**`frontend/src/lib/api-client.ts`** — A typed `fetch` wrapper for all backend calls:
+- Base URL from `NEXT_PUBLIC_API_URL` environment variable
+- Each function returns typed responses (`Order`, `Inventory`, etc.)
+- Attach optional `Authorization: Bearer <token>` header (used in Phase 3+)
+- Throw a custom `ApiError` with status code and message on non-OK responses
+
+```ts
+const API_URL = process.env.NEXT_PUBLIC_API_URL!;
+
+export class ApiError extends Error {
+  constructor(public statusCode: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export async function getOrder(orderId: string, token?: string): Promise<Order> {
+  const res = await fetch(`${API_URL}/orders/${orderId}`, {
+    headers: { ...(token && { Authorization: `Bearer ${token}` }) },
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new ApiError(err.statusCode, err.message);
+  }
+  return res.json();
+}
+
+// Similar functions: listOrders, createOrder, updateOrderStatus, getInventory, updateInventory
+```
+
+#### Step F2.2 — Add shared types mirroring the backend
+
+**`frontend/src/types/index.ts`** — Extend with types matching `src/types/order.ts`, `inventory.ts`, `payment.ts`:
+
+```ts
+export interface Order {
+  orderId: string;
+  customerId: string;
+  productId: string;
+  quantity: number;
+  status: 'PENDING' | 'CONFIRMED' | 'SHIPPED' | 'CANCELLED';
+  totalAmount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Inventory {
+  productId: string;
+  productName: string;
+  quantity: number;
+  price: number;
+  updatedAt: string;
+}
+
+export interface CreateOrderInput { productId: string; quantity: number; }
+export interface UpdateOrderStatusInput { status: Order['status']; }
+export interface UpdateInventoryInput { productName: string; quantity: number; price: number; }
+```
+
+#### Step F2.3 — Create inventory pages
+
+**`frontend/src/app/inventory/page.tsx`** — Inventory list:
+- Fetch all inventory items (via a new `GET /inventory` endpoint or client-side list)
+- Display in an MUI `Table` with columns: Product ID, Name, Quantity, Price, Actions
+- "Edit" button links to `/inventory/[productId]`
+- "Add Product" button links to a create form
+- MUI `Skeleton` loading state while fetching
+
+**`frontend/src/app/inventory/[productId]/page.tsx`** — Edit/create inventory form:
+- MUI `TextField` inputs for productName, quantity, price
+- "Save" button calls `PUT /inventory/{productId}`
+- MUI `Snackbar` + `Alert` for success/error feedback
+- Navigate back to inventory list after save
+
+#### Step F2.4 — Create order pages
+
+**`frontend/src/app/orders/page.tsx`** — Order list:
+- Fetch orders using `GET /orders?customerId=X`
+- Display in an MUI `Table` with columns: Order ID, Product, Quantity, Total, Status, Date
+- Status shown as a colored MUI `Chip` (green for CONFIRMED, orange for PENDING, etc.)
+- Click a row to navigate to `/orders/[orderId]`
+
+**`frontend/src/app/orders/new/page.tsx`** — Create order form:
+- MUI `Select` to pick a product from inventory
+- MUI `TextField` for quantity
+- Shows calculated total price (quantity × price)
+- "Create Order" button calls `POST /orders`
+- Redirects to the order detail page on success
+
+**`frontend/src/app/orders/[orderId]/page.tsx`** — Order detail:
+- Shows all order fields
+- Status badge with color
+- "Update Status" button opens an MUI `Dialog`
+- Dialog shows only the allowed transitions (from `STATUS_TRANSITIONS`)
+- After status update, refreshes the order detail
+
+#### Step F2.5 — Create reusable components
+
+| Component | File | Description |
+|---|---|---|
+| `OrderTable` | `frontend/src/components/orders/order-table.tsx` | MUI `Table` with sorting and status chips |
+| `OrderForm` | `frontend/src/components/orders/order-form.tsx` | Product select + quantity input |
+| `OrderStatusBadge` | `frontend/src/components/orders/order-status-badge.tsx` | Colored `Chip` based on status |
+| `StatusUpdateModal` | `frontend/src/components/orders/status-update-modal.tsx` | `Dialog` with allowed status transitions |
+| `InventoryTable` | `frontend/src/components/inventory/inventory-table.tsx` | MUI `Table` for inventory items |
+| `InventoryForm` | `frontend/src/components/inventory/inventory-form.tsx` | Form fields for product details |
+
+#### Step F2.6 — Update sidebar navigation
+
+In `frontend/src/lib/constants.ts`, uncomment the Phase 2 nav items:
+
+```ts
+export const NAV_ITEMS: NavItem[] = [
+  { label: 'Home', href: '/', icon: 'Home', phase: 1 },
+  { label: 'Health Check', href: '/health', icon: 'MonitorHeart', phase: 1 },
+  { label: 'Orders', href: '/orders', icon: 'ShoppingCart', phase: 2 },
+  { label: 'Inventory', href: '/inventory', icon: 'Inventory', phase: 2 },
+];
+```
+
+Update `frontend/src/components/layout/sidebar.tsx` to include the new navigation items with their icons.
+
+#### Step F2.7 — Set the backend API URL
+
+Create `frontend/.env.local`:
+```
+NEXT_PUBLIC_API_URL=https://<api-id>.execute-api.eu-west-1.amazonaws.com/dev
+```
+
+Replace `<api-id>` with the API Gateway URL from the ApplicationStack output.
+
+#### Step F2.8 — Test the frontend
+
+```bash
+cd frontend
+pnpm dev
+```
+
+Walk through the full CRUD cycle in the browser:
+1. Navigate to Inventory → add a product (Widget, qty 100, price 9.99)
+2. Navigate to Orders → New → select Widget, quantity 2 → Create
+3. Order list shows the new order as PENDING
+4. Click order → Update Status → CONFIRMED → verify status changes
+5. Try an invalid transition (e.g., CONFIRMED → PENDING) → expect error
+
+#### Frontend Phase 2 — Verification checklist
+
+- [ ] Inventory list page loads and displays products from the API
+- [ ] Create/edit inventory form saves successfully with Snackbar confirmation
+- [ ] Order list page loads and displays orders with status chips
+- [ ] Create order form works — order appears in the list
+- [ ] Order detail page shows all fields and status badge
+- [ ] Status update dialog shows only valid transitions
+- [ ] Invalid status transition shows error message
+- [ ] Empty states display properly (no orders, no inventory)
+- [ ] Loading skeletons appear while data is being fetched
+- [ ] 404 handling — non-existent orderId shows a "not found" message
+
 ---
 
 ## Phase 3 — Cognito Authentication & Authorization
@@ -906,6 +1325,134 @@ curl "$API_URL/orders"
 - [ ] `GET /orders` only returns the authenticated user's orders
 - [ ] `GET /health` works without auth
 
+### Frontend — Phase 3
+
+**Goal:** Add login and sign-up pages, auth context for token management, an auth guard component for protected routes, and update the API client to attach JWT tokens.
+
+#### Step F3.1 — Install Cognito SDK
+
+```bash
+cd frontend
+pnpm add @aws-sdk/client-cognito-identity-provider
+```
+
+This calls Cognito directly — no Amplify dependency. Smaller bundle, full control.
+
+#### Step F3.2 — Create auth helper module
+
+**`frontend/src/lib/auth.ts`** — Cognito auth operations using the AWS SDK directly:
+- `signUp(email, password)` — calls `SignUpCommand`
+- `confirmSignUp(email, code)` — calls `ConfirmSignUpCommand`
+- `signIn(email, password)` — calls `InitiateAuthCommand` with `USER_PASSWORD_AUTH`, returns tokens
+- `refreshToken(refreshToken)` — calls `InitiateAuthCommand` with `REFRESH_TOKEN_AUTH`
+- Read `NEXT_PUBLIC_COGNITO_USER_POOL_ID` and `NEXT_PUBLIC_COGNITO_CLIENT_ID` from environment
+
+```ts
+import { CognitoIdentityProviderClient, InitiateAuthCommand } from '@aws-sdk/client-cognito-identity-provider';
+
+const client = new CognitoIdentityProviderClient({ region: process.env.NEXT_PUBLIC_REGION });
+
+export async function signIn(email: string, password: string) {
+  const res = await client.send(new InitiateAuthCommand({
+    ClientId: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID!,
+    AuthFlow: 'USER_PASSWORD_AUTH',
+    AuthParameters: { USERNAME: email, PASSWORD: password },
+  }));
+  return res.AuthenticationResult; // { IdToken, AccessToken, RefreshToken }
+}
+```
+
+#### Step F3.3 — Create auth context provider
+
+**`frontend/src/components/auth/auth-provider.tsx`** — React Context that holds auth state:
+- Stores tokens in memory (not localStorage — more secure for JWTs)
+- Provides `signIn`, `signUp`, `confirmSignUp`, `signOut` functions
+- Provides `user` (email, sub from decoded JWT) and `isAuthenticated` boolean
+- Auto-refreshes tokens when they expire (using the refresh token)
+- Wrap the app in this provider from `layout.tsx`
+
+#### Step F3.4 — Create auth guard component
+
+**`frontend/src/components/auth/auth-guard.tsx`** — Wraps protected pages:
+- Checks `isAuthenticated` from auth context
+- If not authenticated → redirect to `/login`
+- If authenticated → render children
+- Shows a loading spinner while checking auth state
+
+#### Step F3.5 — Create login and sign-up pages
+
+**`frontend/src/app/login/page.tsx`:**
+- MUI `TextField` for email and password
+- "Sign In" button with loading state
+- Link to `/signup` for new users
+- On success → redirect to `/orders` (or the page they came from)
+- On error → show MUI `Alert` with the error message
+
+**`frontend/src/app/signup/page.tsx`:**
+- Two-step form:
+  1. Email + password → calls `signUp` → shows confirmation code input
+  2. Confirmation code → calls `confirmSignUp` → redirects to `/login`
+- Password requirements hint (8+ chars, uppercase, lowercase, digit)
+
+#### Step F3.6 — Update API client to use tokens
+
+Update `frontend/src/lib/api-client.ts` to accept and attach tokens:
+
+```ts
+export async function createOrder(input: CreateOrderInput, token: string): Promise<Order> {
+  const res = await fetch(`${API_URL}/orders`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(input),
+  });
+  // ...
+}
+```
+
+Handle 401 responses: clear tokens, redirect to `/login`.
+
+#### Step F3.7 — Update navbar to show user
+
+Update `frontend/src/components/layout/navbar.tsx`:
+- Show logged-in user's email on the right side of the AppBar
+- Add a "Logout" button/icon
+- Show "Login" link when not authenticated
+
+#### Step F3.8 — Add environment variables
+
+Update `frontend/.env.local`:
+```
+NEXT_PUBLIC_API_URL=https://<api-id>.execute-api.eu-west-1.amazonaws.com/dev
+NEXT_PUBLIC_COGNITO_USER_POOL_ID=<from SharedStack output>
+NEXT_PUBLIC_COGNITO_CLIENT_ID=<from SharedStack output>
+NEXT_PUBLIC_REGION=eu-west-1
+```
+
+#### Step F3.9 — Test the auth flow
+
+1. Navigate to `/orders` → should redirect to `/login`
+2. Click "Sign Up" → create an account → enter confirmation code
+3. Sign in → redirected to `/orders`
+4. Create an order → verify `customerId` is your Cognito `sub` (from JWT)
+5. Order list only shows your orders (not other users')
+6. Click "Logout" → redirected to `/login`
+7. Try accessing `/orders` again → redirected to `/login`
+
+#### Frontend Phase 3 — Verification checklist
+
+- [ ] Sign-up page creates a new Cognito user
+- [ ] Confirmation code step works
+- [ ] Login page authenticates and stores tokens in memory
+- [ ] Protected pages redirect to `/login` when not authenticated
+- [ ] API calls include `Authorization: Bearer <token>` header
+- [ ] 401 responses clear tokens and redirect to `/login`
+- [ ] Navbar shows logged-in user's email and logout button
+- [ ] Order list only shows the authenticated user's orders
+- [ ] Token refresh works when access token expires
+
 ---
 
 ## Phase 4 — SQS Async Processing (Notification Delivery)
@@ -1010,6 +1557,48 @@ aws logs tail /aws/lambda/NotificationSender --region eu-west-1 --follow
 - [ ] DLQ CloudWatch alarm fires when messages land in DLQ
 - [ ] Duplicate messages are handled idempotently
 
+### Frontend — Phase 4
+
+**Goal:** Show notification status feedback on the order detail page after a status update. This phase is primarily backend-focused — the frontend changes are small.
+
+#### Step F4.1 — Add notification indicator to order detail
+
+Update **`frontend/src/app/orders/[orderId]/page.tsx`**:
+- After a successful status update, show an MUI `Snackbar` with: "Order status updated. Notification queued."
+- Add a "Notifications" card below the order detail that shows the notification status
+
+#### Step F4.2 — Create notification status component
+
+**`frontend/src/components/orders/notification-card.tsx`:**
+- Display a small MUI `Card` showing notification delivery status
+- Status flow: "Queued" → "Processing" → "Sent"
+- Use an MUI `Chip` with appropriate colors for each status
+- For Phase 4, notifications are logged (not emailed), so "Sent" means "processed by Lambda"
+
+#### Step F4.3 — Add toast feedback
+
+After calling the status update API, show an MUI `Snackbar` + `Alert`:
+
+```tsx
+<Snackbar open={showToast} autoHideDuration={4000} onClose={handleClose}>
+  <Alert severity="success" onClose={handleClose}>
+    Order status updated to {newStatus}. Notification queued.
+  </Alert>
+</Snackbar>
+```
+
+#### Step F4.4 — Test
+
+1. Update an order status in the UI
+2. See the toast: "Order status updated. Notification queued."
+3. Check CloudWatch Logs for the notification-sender Lambda to confirm async processing
+
+#### Frontend Phase 4 — Verification checklist
+
+- [ ] Status update shows success toast with "notification queued" message
+- [ ] Notification card appears on the order detail page
+- [ ] UI remains responsive during async processing (no blocking)
+
 ---
 
 ## Phase 5 — DynamoDB Streams + EventBridge (Event-Driven Architecture)
@@ -1112,6 +1701,52 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" "$API_URL/orders/{orderId}/status"
 - [ ] Stream processor DLQ catches poison records after 3 retries
 - [ ] Events contain version field, orderId, customerId, timestamps
 
+### Frontend — Phase 5
+
+**Goal:** Add an "Events" tab to the order detail page showing the event history from EventBridge, plus an optional live event log panel.
+
+#### Step F5.1 — Add events tab to order detail
+
+Update **`frontend/src/app/orders/[orderId]/page.tsx`**:
+- Add MUI `Tabs` component with two tabs: "Details" and "Events"
+- "Events" tab fetches and displays the event history for the order
+
+#### Step F5.2 — Create event history component
+
+**`frontend/src/components/orders/order-events.tsx`:**
+- Fetch events for the order (requires a backend endpoint — see note below)
+- Display events in a list: timestamp, event type (`OrderCreated`, `OrderStatusChanged`), and a preview of the payload
+- MUI `Timeline` or simple `List` with icons per event type
+- Clicking an event opens a modal with the full JSON payload
+
+#### Step F5.3 — Backend endpoint for events (optional)
+
+To show events in the UI, add a small `GET /orders/{orderId}/events` endpoint to the backend:
+- Query the EventBridge debug CloudWatch Log group (`/aws/events/order-events-debug`)
+- Filter for events matching the `orderId`
+- Return as a JSON array of events with timestamp, type, and payload
+
+Alternatively, display a link to the CloudWatch Logs console for the order's events.
+
+#### Step F5.4 — Create event detail modal
+
+**`frontend/src/components/orders/event-detail-modal.tsx`:**
+- MUI `Dialog` with a JSON viewer showing the full event payload
+- Syntax-highlighted JSON display using `<pre>` with monospace font
+
+#### Step F5.5 — Test
+
+1. Create an order → go to order detail → "Events" tab → see `OrderCreated` event
+2. Update order status → see `OrderStatusChanged` event appear
+3. Click an event → see the full payload in the modal
+
+#### Frontend Phase 5 — Verification checklist
+
+- [ ] Events tab shows `OrderCreated` after creating an order
+- [ ] Events tab shows `OrderStatusChanged` after a status update
+- [ ] Event detail modal displays the full JSON payload
+- [ ] Events list is ordered by timestamp (newest first or oldest first — pick one)
+
 ---
 
 ## Phase 6 — SNS Fan-out + SES Email Notifications
@@ -1202,6 +1837,48 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" "$API_URL/orders/{orderId}/status"
 - [ ] Email received for CANCELLED status change
 - [ ] Email content is HTML-formatted (not raw JSON)
 - [ ] End-to-end flow visible across CloudWatch log groups
+
+### Frontend — Phase 6
+
+**Goal:** Show email notification status on the order detail page — which emails were sent, their status, and an email preview.
+
+#### Step F6.1 — Add email notification card to order detail
+
+Update the order detail page to include an "Emails" card:
+- Show a list of emails sent for this order (one per status change: CONFIRMED, SHIPPED, CANCELLED)
+- Each entry shows: status change, timestamp, delivery status (sent/failed)
+- Use MUI `List` with `ListItem` and email icons
+
+#### Step F6.2 — Create email components
+
+**`frontend/src/components/orders/email-status-card.tsx`:**
+- MUI `Card` listing sent emails with status icons
+- Green check for delivered, red X for failed
+- Timestamp for each email
+
+**`frontend/src/components/orders/email-preview-modal.tsx`:**
+- MUI `Dialog` showing what the email looked like
+- Renders the HTML email template in an iframe or styled container
+
+#### Step F6.3 — Add notification preferences section
+
+Add a small section to the user profile (or navbar dropdown):
+- Display the email address from Cognito (used for notifications)
+- Read-only for now — email comes from the authenticated user's Cognito profile
+
+#### Step F6.4 — Test
+
+1. Update order to CONFIRMED → see "Confirmation email sent" in the emails card
+2. Check your actual email inbox for the formatted HTML email
+3. Update to SHIPPED → see second email entry
+4. Click email entry → see preview of what was sent
+
+#### Frontend Phase 6 — Verification checklist
+
+- [ ] Emails card shows sent emails per status change
+- [ ] Email preview modal displays the HTML email content
+- [ ] Email delivery status (sent/failed) is visible
+- [ ] Full chain visible: UI → API → DynamoDB → Stream → EventBridge → SNS → SQS → Lambda → SES
 
 ---
 
@@ -1329,6 +2006,79 @@ aws stepfunctions list-executions --state-machine-arn $WORKFLOW_ARN --region eu-
 - [ ] Step Functions Console shows green/red execution paths
 - [ ] Each Catch block routes to correct compensation
 
+### Frontend — Phase 7
+
+**Goal:** Replace simple order creation with workflow-aware creation, add a visual Step Functions progress indicator using MUI `Stepper`, and show compensation actions on failure.
+
+#### Step F7.1 — Add workflow stepper to order detail
+
+Update **`frontend/src/app/orders/[orderId]/page.tsx`**:
+- Add an MUI `Stepper` component showing the workflow stages: Validate → Reserve Inventory → Process Payment → Confirm Order
+- Each step shows status: completed (✓), active (⏳), failed (✗), or pending (○)
+- Poll the order status every 2 seconds while `status === 'PENDING'`
+
+```tsx
+import Stepper from '@mui/material/Stepper';
+import Step from '@mui/material/Step';
+import StepLabel from '@mui/material/StepLabel';
+
+const steps = ['Validate Order', 'Reserve Inventory', 'Process Payment', 'Confirm Order'];
+
+<Stepper activeStep={activeStep} alternativeLabel>
+  {steps.map((label) => (
+    <Step key={label}>
+      <StepLabel error={failedStep === label}>{label}</StepLabel>
+    </Step>
+  ))}
+</Stepper>
+```
+
+#### Step F7.2 — Add polling for workflow progress
+
+```tsx
+React.useEffect(() => {
+  if (order.status === 'PENDING') {
+    const interval = setInterval(async () => {
+      const updated = await getOrder(orderId, token);
+      setOrder(updated);
+      if (updated.status !== 'PENDING') clearInterval(interval);
+    }, 2000);
+    return () => clearInterval(interval);
+  }
+}, [order.status, orderId, token]);
+```
+
+#### Step F7.3 — Show failure details and compensation
+
+**`frontend/src/components/orders/workflow-failure-card.tsx`:**
+- MUI `Alert` with `severity="error"` showing what went wrong
+- Display compensation actions taken (e.g., "Inventory released", "Order cancelled")
+- Show a "Retry" button for failed orders (starts a new Step Function execution)
+
+#### Step F7.4 — Update the create order flow
+
+The create order page should now:
+1. Submit the order → `POST /orders` starts the Step Function
+2. Redirect to the order detail page
+3. Show the Stepper animating through each step as the workflow progresses
+4. Final state: CONFIRMED (green) or CANCELLED (red with failure details)
+
+#### Step F7.5 — Test all workflow paths
+
+1. **Happy path:** Create order with sufficient inventory → watch stepper progress → order confirmed
+2. **Out of stock:** Set inventory to 0, create order → see validation fail, order cancelled
+3. **Payment failure:** Create several orders → ~20% will fail payment → see compensation (inventory released)
+4. **Non-existent product:** Create order with fake productId → cancelled immediately
+
+#### Frontend Phase 7 — Verification checklist
+
+- [ ] MUI Stepper shows workflow progress (Validate → Reserve → Pay → Confirm)
+- [ ] Stepper updates in real-time via polling while order is PENDING
+- [ ] Successful workflow shows all steps as completed
+- [ ] Failed workflow highlights the failed step in red
+- [ ] Compensation actions displayed (inventory released, order cancelled)
+- [ ] Inventory page reflects stock changes (reserved then released on failure)
+
 ---
 
 ## Phase 8 — S3 Event Trigger (Bulk Order Import)
@@ -1418,6 +2168,65 @@ aws stepfunctions list-executions --state-machine-arn $WORKFLOW_ARN --region eu-
 - [ ] Invalid orders produce entries in `errors/` prefix
 - [ ] Same file uploaded twice doesn't create duplicate orders (idempotency)
 
+### Frontend — Phase 8
+
+**Goal:** Build a bulk import page with file upload, progress tracking, and import result display.
+
+#### Step F8.1 — Add presigned URL endpoint
+
+Add a backend endpoint `GET /import/presigned-url` that returns a presigned S3 PUT URL for the `imports/` prefix. The frontend will upload directly to S3 using this URL (no file data passes through the API).
+
+#### Step F8.2 — Create the import page
+
+**`frontend/src/app/import/page.tsx`:**
+- File upload area: MUI `Button` with `component="label"` and hidden `<input type="file" accept=".json">`
+- Optional drag-and-drop zone using `onDragOver` / `onDrop` handlers
+- Example JSON format displayed on the page for reference
+- "Download Example" button to download a sample import file
+
+**Upload flow:**
+1. User selects a JSON file
+2. Frontend calls `GET /import/presigned-url` to get an S3 presigned URL
+3. Frontend uploads the file directly to S3 via `PUT` to the presigned URL
+4. Show upload progress using `XMLHttpRequest` or fetch with progress tracking
+5. Poll for import results
+
+#### Step F8.3 — Create import status and results components
+
+**`frontend/src/components/import/file-upload.tsx`:**
+- MUI `Button` for file selection
+- Drag-and-drop zone with visual feedback
+- File name and size display after selection
+
+**`frontend/src/components/import/import-status.tsx`:**
+- MUI `LinearProgress` while import is processing
+- Results table showing: total orders, successful, failed
+- For failed records: show the error message per record
+- Link to each created order in the results
+
+#### Step F8.4 — Update sidebar navigation
+
+Add the Import link to the sidebar:
+```ts
+{ label: 'Bulk Import', href: '/import', icon: 'UploadFile', phase: 8 },
+```
+
+#### Step F8.5 — Test
+
+1. Upload a valid JSON file with 5 orders → see progress bar → see results (5 created)
+2. Upload a file with 3 valid + 2 invalid records → see partial success (3 created, 2 errors)
+3. Download and review the error details
+4. Navigate to the created orders and verify they went through the Step Function workflow
+
+#### Frontend Phase 8 — Verification checklist
+
+- [ ] File upload works (button click and drag-and-drop)
+- [ ] Upload uses presigned URL (file goes directly to S3, not through API)
+- [ ] Progress indicator shows during upload and processing
+- [ ] Results display: successful count, failed count, error details
+- [ ] Links to created orders work
+- [ ] Invalid files show appropriate error messages
+
 ---
 
 ## Phase 9 — Scheduled Events (Stale Order Cleanup)
@@ -1490,6 +2299,52 @@ aws events list-rules --region eu-west-1
 - [ ] Scheduled rule is enabled and targets the Lambda
 - [ ] Non-stale PENDING orders are untouched
 - [ ] Lambda logs show summary of cancelled orders
+
+### Frontend — Phase 9
+
+**Goal:** Add visual indicators for stale orders in the order list, show countdown timers on PENDING orders, and add a cleanup log to the dashboard.
+
+#### Step F9.1 — Add stale order indicators to the order list
+
+Update **`frontend/src/app/orders/page.tsx`**:
+- For PENDING orders older than 25 minutes, show an MUI `Chip` with warning color: "⚠ Stale"
+- For PENDING orders between 20–30 minutes old, show a countdown: "Auto-cancel in Xm"
+
+```tsx
+import Chip from '@mui/material/Chip';
+
+function getStaleInfo(order: Order) {
+  if (order.status !== 'PENDING') return null;
+  const ageMinutes = (Date.now() - new Date(order.createdAt).getTime()) / 60000;
+  if (ageMinutes >= 25) return { label: '⚠ Stale', color: 'warning' as const };
+  if (ageMinutes >= 20) {
+    const remaining = Math.ceil(30 - ageMinutes);
+    return { label: `Auto-cancel in ${remaining}m`, color: 'default' as const };
+  }
+  return null;
+}
+```
+
+#### Step F9.2 — Add cleanup log to dashboard
+
+Update the home page or create a dedicated dashboard section:
+- Show "Last cleanup run" timestamp
+- Show number of orders cancelled in the last cleanup
+- This requires a small backend endpoint or reading from CloudWatch metrics
+
+#### Step F9.3 — Test
+
+1. Create a PENDING order and wait (or temporarily lower the cleanup threshold)
+2. Watch the stale indicator appear on the order in the list
+3. After cleanup runs, the order status changes to CANCELLED
+4. Verify inventory was released by checking the inventory page
+
+#### Frontend Phase 9 — Verification checklist
+
+- [ ] Stale badge appears on PENDING orders older than 25 minutes
+- [ ] Countdown timer shows remaining time before auto-cancel
+- [ ] Orders transition to CANCELLED after cleanup runs
+- [ ] Inventory page reflects released stock
 
 ---
 
@@ -1633,6 +2488,70 @@ done
 - [ ] Dashboard shows all widget graphs with data
 - [ ] Triggering a failure causes an alarm to fire
 - [ ] Powertools structured logs include X-Ray trace ID
+
+### Frontend — Phase 10
+
+**Goal:** Build an operational dashboard page showing key metrics, error rates, and alarm status, with links to the AWS Console for deeper investigation.
+
+#### Step F10.1 — Create the dashboard page
+
+**`frontend/src/app/dashboard/page.tsx`:**
+- Key metrics section with cards: total orders, orders/hour, error rate, avg latency
+- API latency chart (p50, p90, p99) — fetch from a backend endpoint that queries CloudWatch Metrics API
+- Order volume chart (orders created per hour)
+- Active alarms list with status (OK / ALARM / INSUFFICIENT_DATA)
+
+#### Step F10.2 — Backend metrics endpoint
+
+Add a `GET /dashboard/metrics` endpoint that queries CloudWatch Metrics API:
+- API Gateway request count and latency percentiles
+- Lambda error counts
+- DLQ message count
+- Step Functions execution counts (succeeded, failed)
+
+This keeps the CloudWatch Metrics API calls on the server side (requires IAM permissions the frontend doesn't have).
+
+#### Step F10.3 — Create dashboard components
+
+**`frontend/src/components/dashboard/metric-card.tsx`:**
+- MUI `Card` showing a metric name, value, and trend indicator
+
+**`frontend/src/components/dashboard/latency-chart.tsx`:**
+- Simple chart displaying p50/p90/p99 latency values
+- Can use a lightweight charting approach (MUI doesn't include charts — consider a simple SVG or basic HTML/CSS bars)
+
+**`frontend/src/components/dashboard/alarm-list.tsx`:**
+- MUI `List` with colored status indicators per alarm
+- Red for ALARM, green for OK, grey for INSUFFICIENT_DATA
+- Link to the CloudWatch Console alarm page
+
+#### Step F10.4 — Add direct links to AWS Console
+
+Include links on the dashboard to:
+- CloudWatch Dashboard: `https://eu-west-1.console.aws.amazon.com/cloudwatch/home?region=eu-west-1#dashboards/dashboard/OrderManagement`
+- X-Ray Service Map: `https://eu-west-1.console.aws.amazon.com/xray/home?region=eu-west-1#/service-map`
+- X-Ray Traces: `https://eu-west-1.console.aws.amazon.com/xray/home?region=eu-west-1#/traces`
+
+#### Step F10.5 — Update sidebar navigation
+
+```ts
+{ label: 'Dashboard', href: '/dashboard', icon: 'Insights', phase: 10 },
+```
+
+#### Step F10.6 — Test
+
+1. Generate traffic by creating several orders via the UI
+2. Navigate to the dashboard → see metrics updating
+3. Trigger an error (e.g., create order with non-existent product) → see error rate increase
+4. Click the CloudWatch link → verify it opens the correct dashboard
+
+#### Frontend Phase 10 — Verification checklist
+
+- [ ] Dashboard page loads and shows metric cards
+- [ ] API latency and order volume data is displayed
+- [ ] Active alarms list reflects current alarm states
+- [ ] Links to AWS Console open the correct pages
+- [ ] Metrics update after generating new traffic
 
 ---
 
@@ -1807,6 +2726,84 @@ git add . && git commit -m "Test PR" && git push -u origin test-pr
 - [ ] OIDC auth works (no long-lived credentials in secrets)
 - [ ] Failed tests prevent deployment
 - [ ] `cdk synth` catches CDK errors before deploy
+
+### Frontend — Phase 11
+
+**Goal:** Add the frontend build and deployment to the GitHub Actions CI/CD pipelines, plus a build info footer in the app.
+
+#### Step F11.1 — Add frontend build to deploy workflow
+
+Update **`.github/workflows/deploy.yml`** to include frontend steps:
+
+```yaml
+- name: Build frontend
+  run: |
+    cd frontend
+    pnpm install --frozen-lockfile
+    pnpm build
+    pnpm package
+
+- name: Deploy frontend
+  run: |
+    cd frontend
+    aws lambda-web deploy \
+      --name order-management-frontend \
+      --code .next/standalone \
+      --endpoint-name dev \
+      --region eu-west-1 \
+      --create
+```
+
+#### Step F11.2 — Add frontend to PR check workflow
+
+Update **`.github/workflows/pr-check.yml`**:
+
+```yaml
+- name: Build and lint frontend
+  run: |
+    cd frontend
+    pnpm install --frozen-lockfile
+    pnpm build
+    pnpm lint
+```
+
+#### Step F11.3 — Add build info footer
+
+**`frontend/src/components/layout/build-info.tsx`:**
+- Display git commit hash and deploy timestamp in a small footer
+- Read from environment variables set at build time:
+  ```
+  NEXT_PUBLIC_GIT_COMMIT=<short commit hash>
+  NEXT_PUBLIC_DEPLOY_TIME=<ISO timestamp>
+  ```
+
+Update the deploy workflow to inject these:
+
+```yaml
+- name: Build frontend
+  env:
+    NEXT_PUBLIC_GIT_COMMIT: ${{ github.sha }}
+    NEXT_PUBLIC_DEPLOY_TIME: ${{ github.event.head_commit.timestamp }}
+  run: |
+    cd frontend
+    pnpm build
+```
+
+The footer shows something like: `Build: a3f7c2d • Deployed: 2026-01-15T14:30:00Z`
+
+#### Step F11.4 — Test the pipeline
+
+1. Push to `main` → verify deploy workflow builds and deploys both backend and frontend
+2. Open a PR → verify PR check runs frontend lint and build
+3. After deploy → check the build info footer shows the correct commit and timestamp
+
+#### Frontend Phase 11 — Verification checklist
+
+- [ ] Deploy workflow builds, packages, and deploys the frontend
+- [ ] PR check workflow builds and lints the frontend
+- [ ] Build info footer shows git commit hash and deploy timestamp
+- [ ] Frontend deploys independently of backend stacks
+- [ ] Failed frontend build prevents deployment (workflow fails)
 
 ---
 

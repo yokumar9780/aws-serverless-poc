@@ -1,29 +1,41 @@
-# Dependencies
+# ── Dependencies ──
 node_modules/
 .pnpm-store/
 
-# CDK
+# ── CDK ──
 cdk.out/
 .cdk.staging/
 cdk.context.json
 
-# Build output
+# ── Build output (backend CDK/Lambda — compiled by tsc) ──
 *.js
 *.d.ts
 *.js.map
 *.tsbuildinfo
 
-# Keep config files that are .ts
+# Keep config files that are intentionally .js/.ts
 !jest.config.ts
+!frontend/index.js
+!frontend/scripts/*.js
+!frontend/next.config.ts
+!frontend/eslint.config.mjs
+!check-pnpm.js
 
-# Environment & secrets
+# ── Frontend (Next.js) ──
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.env*.local
+frontend/next-env.d.ts
+
+# ── Environment & secrets ──
 .env
 .env.*
 !.env.example
 *.pem
 *.key
 
-# IDE & editors
+# ── IDE & editors ──
 .idea/
 .vscode/
 *.swp
@@ -34,13 +46,13 @@ cdk.context.json
 .classpath
 .settings/
 
-# OS
+# ── OS ──
 .DS_Store
 Thumbs.db
 Desktop.ini
 ehthumbs.db
 
-# Logs
+# ── Logs ──
 *.log
 npm-debug.log*
 pnpm-debug.log*
@@ -48,13 +60,13 @@ yarn-debug.log*
 yarn-error.log*
 lerna-debug.log*
 
-# Testing & coverage
+# ── Testing & coverage ──
 coverage/
 .nyc_output/
 junit.xml
 test-report.xml
 
-# Temporary & debug scripts
+# ── Temporary & debug scripts ──
 *.tmp
 *.temp
 debug-*.js
@@ -63,13 +75,12 @@ debug-*.mjs
 fix-*.js
 fix-*.ps1
 run-*.js
-check-*.js
 *-result.txt
 status.txt
 
-# AWS
+# ── AWS ──
 .aws-sam/
 samconfig.toml
 
-.idea
+# ── Kiro ──
 .kiro
