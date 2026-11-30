@@ -752,10 +752,10 @@ const endpoint = process.env.AWS_LAMBDA_HTTP_ENDPOINT || 'localhost:3000';
 const [host, port] = endpoint.split(':');
 process.env.HOSTNAME = host;
 process.env.PORT = port;
-require('./.next/standalone/server.js');
+require('./server.js');
 ```
 
-Lambda Web Functions set `AWS_LAMBDA_HTTP_ENDPOINT` to the address the server should listen on. This script parses it and starts the Next.js standalone server on that address. For local development, it falls back to `localhost:3000`.
+Lambda Web Functions set `AWS_LAMBDA_HTTP_ENDPOINT` to the address the server should listen on. The packaging script copies this entry point next to `server.js` in `.next/standalone`, where it starts the server. It falls back to `localhost:3000` when the endpoint is not set.
 
 **`frontend/next.config.ts`** sets `output: 'standalone'` — this tells Next.js to produce a self-contained server in `.next/standalone/` that includes only the dependencies needed at runtime.
 
@@ -786,21 +786,36 @@ Verify:
 
 #### Step F1.11 — Build and package for Lambda Web Functions
 
-```bash
-cd frontend
-pnpm build
-pnpm package
+Deploy the backend first, including the Phase 2 inventory-list endpoint:
 
-# Deploy to Lambda Web Functions
-aws lambda-web deploy \
-  --name order-management-frontend \
-  --code .next/standalone \
-  --endpoint-name dev \
-  --region eu-west-1 \
-  --create
+```bash
+pnpm cdk diff ApplicationStack
+pnpm cdk deploy ApplicationStack
 ```
 
-> The `aws lambda-web` CLI requires a recent AWS CLI v2 release. Run `aws lambda-web help` to verify availability.
+Then run the frontend deployment script from the repository root in Bash (Linux, macOS, WSL, or Git Bash):
+
+```bash
+bash frontend/scripts/deploy.sh
+```
+
+The script requires Node.js, npm, AWS credentials and an AWS CLI v2 release with `aws lambda-web` support. It reads `ApiUrl` and `UserPoolClientId` from CloudFormation, runs `npm ci` (replacing the frontend's installed dependencies), builds and packages the frontend, then creates or updates the Web Function and its `dev` endpoint. The command output contains the endpoint URL. New resources can incur AWS charges.
+
+The default region is `eu-west-1`; set `AWS_REGION` (or `AWS_DEFAULT_REGION`), `APPLICATION_STACK`, `SHARED_STACK`, `FRONTEND_FUNCTION_NAME`, and `FRONTEND_ENDPOINT_NAME` to override the defaults. Standard AWS credential options such as `AWS_PROFILE` apply. CloudFormation outputs and the Web Function are looked up in the same region.
+
+The `NEXT_PUBLIC_*` values are embedded at build time. The script always uses the outputs of the selected stacks, overriding any same-named environment or `.env.local` values; redeploy after changing them. The backend stack must already be deployed, and a confirmed Cognito user is required for the CRUD pages. Test the returned HTTPS endpoint after deployment; an active revision alone does not guarantee that the server starts.
+
+#### Undeploy the frontend
+
+To delete the frontend Web Function, run the following in Bash and type the displayed function name to confirm:
+
+```bash
+bash frontend/scripts/undeploy.sh
+```
+
+The script uses the same `AWS_REGION` / `AWS_DEFAULT_REGION` and `FRONTEND_FUNCTION_NAME` defaults as deployment. Set `AWS_PROFILE` if needed. It shows the AWS account, region, and function ARN before confirmation, then deletes the function **and all its endpoints and revisions** and waits for deletion. This makes every frontend endpoint for that function unavailable, not just `dev`.
+
+The backend stacks and data, deployment S3 bucket and objects, IAM role, and CloudWatch log groups are not deleted and may continue to incur charges. The script requires AWS CLI v2 with `lambda-web` support and permission to read and delete the Web Function. Errors, including a missing function or failed deletion, are reported without claiming success.
 
 #### Frontend Phase 1 — Verification checklist
 

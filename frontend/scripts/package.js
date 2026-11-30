@@ -15,7 +15,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const STANDALONE = path.join(ROOT, '.next', 'standalone');
@@ -35,8 +34,12 @@ function copyDirSync(src, dest) {
 }
 
 // Verify standalone build exists
-if (!fs.existsSync(STANDALONE)) {
-  console.error('Error: .next/standalone not found. Run `pnpm build` first.');
+if (!fs.existsSync(path.join(STANDALONE, 'server.js'))) {
+  console.error('Error: .next/standalone/server.js not found. Run the frontend build first.');
+  process.exit(1);
+}
+if (!fs.existsSync(path.join(ROOT, '.next', 'static'))) {
+  console.error('Error: .next/static not found. Run the frontend build first.');
   process.exit(1);
 }
 

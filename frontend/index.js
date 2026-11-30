@@ -8,4 +8,4 @@ process.env.HOSTNAME = host;
 process.env.PORT = port;
 
 // Start the Next.js standalone server
-require('./.next/standalone/server.js');
+require('./server.js');
